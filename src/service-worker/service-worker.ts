@@ -2,14 +2,12 @@
 /* Only the offline fallback is cached. Resident pages and API data remain private and fresh. */
 import { WORKER_MESSAGES } from '../constants/push';
 import { dashboardUrl, notificationActions, parsePushData, receiptBody, renewalBody, replyFromAction, type PushData } from '../lib/push-notification';
+import { rememberEndpoint, rememberedEndpoint } from '../lib/push-endpoint-memory';
 
 declare const self: ServiceWorkerGlobalScope;
 
 const OFFLINE_CACHE = 'ringgg-offline-v2';
 const OFFLINE_PAGE = '/offline.html';
-/** Small worker state that must survive restarts, such as the last push endpoint it saw. */
-const STATE_CACHE = 'ringgg-state-v1';
-const ENDPOINT_KEY = '/__ringgg/push-endpoint';
 const ICON = '/icons/icon-192.png';
 const JSON_HEADERS = { 'Content-Type': 'application/json' };
 
@@ -55,15 +53,6 @@ self.addEventListener('fetch', (event) => {
   // Without this the browser may cancel the preload while the response above is still waiting for it.
   if ('preloadResponse' in event) event.waitUntil(event.preloadResponse.catch(() => undefined));
 });
-
-async function rememberEndpoint(endpoint: string) {
-  await (await caches.open(STATE_CACHE)).put(ENDPOINT_KEY, new Response(endpoint));
-}
-
-async function rememberedEndpoint() {
-  const stored = await (await caches.open(STATE_CACHE)).match(ENDPOINT_KEY);
-  return stored ? stored.text() : null;
-}
 
 /**
  * Tells open dashboards to refresh now instead of waiting for the next poll. Handlers send it once the

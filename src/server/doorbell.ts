@@ -18,9 +18,17 @@ const HOME_COLUMNS = 'id, name, token, enabled, paused_until, quiet_start, quiet
 const PUBLIC_VISIT_COLUMNS = 'id, created_at, answered_at, delivery, reply, note IS NOT NULL AS noted';
 const RECEIPTS_COLUMN = '(SELECT COUNT(*)::int FROM visit_receipts r WHERE r.visit_id = visits.id) AS receipts';
 const VISIT_COLUMNS = `id, message, created_at, answered_at, delivery, reply, answered_by, note, noted_at, ${RECEIPTS_COLUMN}`;
-/** A device as this home sees it: its name here, and its owner as this home calls them. */
+/**
+ * A device as this home sees it: its name here, its owner as this home calls them, and the notices the provider
+ * accepted for it after its last receipt and more than `$2` seconds ago, without a receipt of their own (any
+ * home's: the device is one browser). `sent_at` is written once every provider answered, so a device can confirm
+ * a notice before its delivery row exists: its receipt for that visit is what rules the notice out, not the time.
+ */
 const HOME_DEVICES = `SELECT d.id, dh.name, dh.created_at, COALESCE(m.display_name, d.owner_name, split_part(d.resident_email, '@', 1)) AS owner,
-  d.last_success_at, d.last_failure_at, d.last_failure_status, d.last_received_at
+  d.last_success_at, d.last_failure_at, d.last_failure_status, d.last_received_at,
+  (SELECT COUNT(*)::int FROM visit_deliveries vd WHERE vd.device_id = d.id AND vd.outcome = 'accepted'
+    AND vd.sent_at > COALESCE(d.last_received_at, '-infinity'::timestamptz) AND vd.sent_at < NOW() - $2 * INTERVAL '1 second'
+    AND NOT EXISTS (SELECT 1 FROM visit_receipts r WHERE r.visit_id = vd.visit_id AND r.device_id = vd.device_id)) AS unconfirmed_deliveries
   FROM device_homes dh JOIN devices d ON d.id = dh.device_id LEFT JOIN home_members m ON m.home_id = dh.home_id AND m.email = d.resident_email
   WHERE dh.home_id = $1 ORDER BY dh.created_at, d.id`;
 
@@ -76,7 +84,7 @@ export async function snapshot(database: Database, homeId: number): Promise<Dash
   const [homes, visits, devices] = await Promise.all([
     database.query<SnapshotHome>(SNAPSHOT_HOME, [homeId, DOORBELL.timeZone, DOORBELL.retentionDays]),
     database.query<Visit>(`SELECT ${VISIT_COLUMNS} FROM visits WHERE home_id = $3 AND created_at > NOW() - $2 * INTERVAL '1 day' ORDER BY created_at DESC LIMIT $1`, [DOORBELL.historyLimit, DOORBELL.retentionDays, homeId]),
-    database.query<Device>(HOME_DEVICES, [homeId]),
+    database.query<Device>(HOME_DEVICES, [homeId, PUSH.unconfirmed.graceSeconds]),
   ]);
   const [found] = homes.rows;
   if (!found) throw homeNotFound();

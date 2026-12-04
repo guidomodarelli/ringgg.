@@ -2,6 +2,7 @@ import { describe, expect, test } from 'vitest';
 import { deviceNameProblem, freeDeviceName, isGenericDeviceName, suggestedDeviceName } from '../src/lib/device-name';
 import { isPaused, pauseEnd, pauseEndLabel } from '../src/lib/pause';
 import { deviceHealth, removedDeviceNotice } from '../src/lib/device-health';
+import { PUSH } from '../src/constants/push';
 import { rejectedRingsSummary } from '../src/lib/ring-rejections';
 import { receiptLabel } from '../src/lib/visit-format';
 import type { RingRejection } from '../src/types/doorbell';
@@ -37,7 +38,7 @@ describe('nombre sugerido del dispositivo', () => {
 });
 
 describe('estado de los avisos de cada celular', () => {
-  const empty = { last_success_at: null, last_failure_at: null, last_failure_status: null, last_received_at: null };
+  const empty = { last_success_at: null, last_failure_at: null, last_failure_status: null, last_received_at: null, unconfirmed_deliveries: 0 };
 
   test('el evento más reciente decide qué se dice del celular', () => {
     expect(deviceHealth(empty)).toEqual({ tone: 'idle', text: 'Todavía no recibió avisos. Enviale una prueba.' });
@@ -47,6 +48,19 @@ describe('estado de los avisos de cada celular', () => {
     expect(failing.tone).toBe('warning');
     expect(failing.text).toContain('(código 403)');
     expect(deviceHealth({ ...empty, last_failure_at: '2026-10-30T17:00:00Z', last_failure_status: 500, last_success_at: '2026-10-30T18:00:00Z' }).tone).toBe('ok');
+  });
+
+  test('avisa cuando el celular dejó de confirmar los avisos que el proveedor sí aceptó', () => {
+    const accepted = { ...empty, last_success_at: '2026-12-04T17:14:55Z' };
+    expect(deviceHealth({ ...accepted, unconfirmed_deliveries: PUSH.unconfirmed.warningThreshold - 1 }).tone).toBe('ok');
+    const neverConfirmed = deviceHealth({ ...accepted, unconfirmed_deliveries: 8 });
+    expect(neverConfirmed.tone).toBe('warning');
+    expect(neverConfirmed.text).toBe('Le enviamos 8 avisos y no confirmó ninguno. Enviale una prueba; si no le llega, eliminalo y volvé a conectarlo desde ese dispositivo.');
+    // 14:20 UTC is 11:20 in Buenos Aires.
+    const stopped = deviceHealth({ ...accepted, last_received_at: '2026-12-03T14:20:24Z', unconfirmed_deliveries: 3 });
+    expect(stopped.text).toMatch(/^Le enviamos 3 avisos y no confirmó ninguno \(último recibido: 03.dic, 11:20[^)]*\)\. Enviale una prueba/);
+    // The provider rejecting the last one says more than the missing receipts.
+    expect(deviceHealth({ ...accepted, last_failure_at: '2026-12-04T18:00:00Z', last_failure_status: 403, unconfirmed_deliveries: 8 }).text).toContain('(código 403)');
   });
 
   test('un celular dado de baja dice cuál era, desde qué día en la hora de la casa y cómo volver a conectarlo', () => {
