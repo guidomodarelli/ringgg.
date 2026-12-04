@@ -243,6 +243,24 @@ describe('avisos', () => {
     expect(await unconfirmed()).toBe(0);
   });
 
+  test('un aviso que el celular confirmó antes de que se guardara su entrega no cuenta como sin confirmar', async () => {
+    const subscription = pushSubscription('fast-device');
+    await saveDevice(database, { homeId: HOME, name: 'iPhone de Cami', subscription }, owner, settings);
+    // The delivery row is written once every provider answered: a fast device confirms before that.
+    for (let index = 0; index < 3; index += 1) {
+      const visitId = crypto.randomUUID();
+      await database.query(`INSERT INTO visits (id, message) VALUES ($1, '')`, [visitId]);
+      await recordPushReceipt(database, subscription.endpoint, visitId);
+      await withProvider(async () => {
+        nock(PUSH_SERVICE).post('/fast-device').reply(201);
+        await sendPush(database, { kind: 'ring', homeId: HOME, title: 'Timbre', body: 'Hola', visitId });
+      });
+    }
+    await database.query(`UPDATE visit_deliveries SET sent_at = sent_at - $1 * INTERVAL '1 second'`, [PUSH.unconfirmed.graceSeconds + 60]);
+    await database.query(`UPDATE devices SET last_received_at = last_received_at - $1 * INTERVAL '1 second'`, [PUSH.unconfirmed.graceSeconds + 120]);
+    expect((await snapshot(database, HOME)).devices[0].unconfirmed_deliveries).toBe(0);
+  });
+
   test('una nota viaja con más tiempo de vida y menos urgencia que un timbrazo', async () => {
     await saveDevice(database, { homeId: HOME, name: 'Celu de Guido', subscription: pushSubscription('policy') }, owner, settings);
     const visitId = crypto.randomUUID();

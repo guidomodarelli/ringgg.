@@ -25,11 +25,16 @@ const BLANK_PATH = '/blank';
 
 interface ResyncFixture { database: Database; origin: string; renewals: number; close: () => Promise<void> }
 
+interface ResyncOptions {
+  /** Another tab of this browser renews the subscription just before this tab's renewal reaches the server. */
+  anotherTabRenewsFirst?: boolean;
+}
+
 /**
  * Real Dashboard, HTTP transport and PostgreSQL behind the same operations as `/api/device-status` and
  * `/api/renew-subscription`; only the auth client, the Next router and the browser's push APIs are stubbed.
  */
-async function startResyncFixture(): Promise<ResyncFixture> {
+async function startResyncFixture({ anotherTabRenewsFirst = false }: ResyncOptions = {}): Promise<ResyncFixture> {
   const postgres = new PGlite();
   const database = testDatabase(postgres);
   await initialize(database);
@@ -53,6 +58,7 @@ async function startResyncFixture(): Promise<ResyncFixture> {
     if (path === 'renew-subscription') {
       fixture.renewals += 1;
       const input = JSON.parse(await readText(request)) as { subscription: webpush.PushSubscription; previousEndpoint: string };
+      if (anotherTabRenewsFirst) await renewSubscription(database, OWNER, input.subscription, input.previousEndpoint);
       return renewSubscription(database, OWNER, input.subscription, input.previousEndpoint);
     }
     return null;
@@ -118,6 +124,22 @@ test('si el navegador cambió su suscripción sin avisar, el panel la vuelve a r
     // A device that stopped confirming the notices the provider accepted is flagged.
     const silent = page.locator('.device-row', { hasText: 'Android de Juliana' });
     await expect(silent).toContainText('Le enviamos 4 avisos y no confirmó ninguno. Enviale una prueba; si no le llega, eliminalo y volvé a conectarlo desde ese dispositivo.');
+  } finally {
+    await fixture.close();
+  }
+});
+
+test('si otra pestaña renovó la suscripción primero, esta pestaña igual queda conectada sin pedir activar', async ({ page }) => {
+  const fixture = await startResyncFixture({ anotherTabRenewsFirst: true });
+  try {
+    await stubBrowserPush(page, CURRENT);
+    await page.goto(`${fixture.origin}${BLANK_PATH}`);
+    await page.evaluate(async ({ memory, endpoint }) => { await (await caches.open(memory.cacheName)).put(memory.key, new Response(endpoint)); }, { memory: PUSH_ENDPOINT_MEMORY, endpoint: STORED.endpoint });
+    await page.goto(`${fixture.origin}/?home=${FIXTURE_HOME}&view=devices`);
+    await expect(page.locator('.device-row', { hasText: 'Windows de Guido' }).getByText('Este dispositivo')).toBeVisible();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    const remembered = await page.evaluate(async (memory) => (await (await caches.open(memory.cacheName)).match(memory.key))?.text(), PUSH_ENDPOINT_MEMORY);
+    expect(remembered).toBe(CURRENT.endpoint);
   } finally {
     await fixture.close();
   }
