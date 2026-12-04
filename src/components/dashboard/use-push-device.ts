@@ -96,7 +96,9 @@ async function registeredDevice(homeId: number, subscription: PushSubscription, 
     return status;
   }
   const previousEndpoint = await rememberedEndpoint();
-  if (!previousEndpoint || previousEndpoint === subscription.endpoint) return status;
+  if (!previousEndpoint) return status;
+  // Another tab of this browser renewed it after the first read and remembered the current endpoint.
+  if (previousEndpoint === subscription.endpoint) return deviceStatus(homeId, subscription.endpoint, signal);
   const { renewed } = await api<{ renewed: boolean }>('renew-subscription', { subscription: subscription.toJSON(), previousEndpoint }, signal);
   // Not renewed can also mean another tab of this browser renewed it first, so the status is read again.
   const current = await deviceStatus(homeId, subscription.endpoint, signal);

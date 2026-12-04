@@ -28,13 +28,15 @@ interface ResyncFixture { database: Database; origin: string; renewals: number; 
 interface ResyncOptions {
   /** Another tab of this browser renews the subscription just before this tab's renewal reaches the server. */
   anotherTabRenewsFirst?: boolean;
+  /** Another tab renews the subscription right after this tab's first status check answered. */
+  anotherTabRenewsAfterFirstCheck?: boolean;
 }
 
 /**
  * Real Dashboard, HTTP transport and PostgreSQL behind the same operations as `/api/device-status` and
  * `/api/renew-subscription`; only the auth client, the Next router and the browser's push APIs are stubbed.
  */
-async function startResyncFixture({ anotherTabRenewsFirst = false }: ResyncOptions = {}): Promise<ResyncFixture> {
+async function startResyncFixture({ anotherTabRenewsFirst = false, anotherTabRenewsAfterFirstCheck = false }: ResyncOptions = {}): Promise<ResyncFixture> {
   const postgres = new PGlite();
   const database = testDatabase(postgres);
   await initialize(database);
@@ -48,12 +50,17 @@ async function startResyncFixture({ anotherTabRenewsFirst = false }: ResyncOptio
   }
   const bundled = await bundleFixture('tests/fixtures/dashboard-entry.tsx', { development: true, stubAuthClient: true });
   const css = readFileSync('src/app/globals.css', 'utf8');
-  const fixture = { renewals: 0 };
+  const fixture = { renewals: 0, otherTabRenewed: false };
   async function answerApi(request: IncomingMessage, path: string) {
     if (path === 'dashboard') return snapshot(database, FIXTURE_HOME);
     if (path === 'device-status') {
       const input = JSON.parse(await readText(request)) as { home: number; endpoint: string };
-      return findOwnDevice(database, input.endpoint, await resolveHomeAccess(database, OWNER, input.home, SETTINGS));
+      const status = await findOwnDevice(database, input.endpoint, await resolveHomeAccess(database, OWNER, input.home, SETTINGS));
+      if (anotherTabRenewsAfterFirstCheck && !fixture.otherTabRenewed) {
+        fixture.otherTabRenewed = true;
+        await renewSubscription(database, OWNER, CURRENT, STORED.endpoint);
+      }
+      return status;
     }
     if (path === 'renew-subscription') {
       fixture.renewals += 1;
@@ -140,6 +147,22 @@ test('si otra pestaña renovó la suscripción primero, esta pestaña igual qued
     await expect(page.getByRole('dialog')).toHaveCount(0);
     const remembered = await page.evaluate(async (memory) => (await (await caches.open(memory.cacheName)).match(memory.key))?.text(), PUSH_ENDPOINT_MEMORY);
     expect(remembered).toBe(CURRENT.endpoint);
+  } finally {
+    await fixture.close();
+  }
+});
+
+test('si otra pestaña renovó la suscripción después de la primera consulta y ya la recordó, esta pestaña vuelve a consultar y queda conectada', async ({ page }) => {
+  const fixture = await startResyncFixture({ anotherTabRenewsAfterFirstCheck: true });
+  try {
+    await stubBrowserPush(page, CURRENT);
+    // The other tab already remembered the current endpoint when this one reads it.
+    await page.goto(`${fixture.origin}${BLANK_PATH}`);
+    await page.evaluate(async ({ memory, endpoint }) => { await (await caches.open(memory.cacheName)).put(memory.key, new Response(endpoint)); }, { memory: PUSH_ENDPOINT_MEMORY, endpoint: CURRENT.endpoint });
+    await page.goto(`${fixture.origin}/?home=${FIXTURE_HOME}&view=devices`);
+    await expect(page.locator('.device-row', { hasText: 'Windows de Guido' }).getByText('Este dispositivo')).toBeVisible();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    expect(fixture.renewals).toBe(0);
   } finally {
     await fixture.close();
   }
