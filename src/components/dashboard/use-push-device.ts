@@ -3,6 +3,7 @@ import { useEffect, useState, useSyncExternalStore } from 'react';
 import { NOTIFICATION_SKIP_STORAGE_KEY } from '@/constants/devices';
 import { api } from '@/lib/api';
 import { needsNotificationSetup } from '@/lib/notification-setup';
+import { rememberEndpoint, rememberedEndpoint } from '@/lib/push-endpoint-memory';
 
 type Permission = NotificationPermission | 'unsupported' | '';
 
@@ -74,6 +75,34 @@ function serverSkipped() {
   return false;
 }
 
+interface DeviceStatus { active: boolean; deviceId: string | null }
+
+const NOT_REGISTERED: DeviceStatus = { active: false, deviceId: null };
+
+function deviceStatus(homeId: number, endpoint: string, signal: AbortSignal) {
+  return api<DeviceStatus>('device-status', { home: homeId, endpoint }, signal);
+}
+
+/**
+ * The device this browser's subscription is registered as for the resident in this home. A browser can replace
+ * its subscription without firing `pushsubscriptionchange`, and the provider keeps accepting pushes for the old
+ * one that never arrive: when the current subscription is not registered but this browser registered another
+ * one before, the server moves that device to the current subscription, keeping its homes and names.
+ */
+async function registeredDevice(homeId: number, subscription: PushSubscription, signal: AbortSignal): Promise<DeviceStatus> {
+  const status = await deviceStatus(homeId, subscription.endpoint, signal);
+  if (status.active) {
+    await rememberEndpoint(subscription.endpoint).catch(() => undefined);
+    return status;
+  }
+  const previousEndpoint = await rememberedEndpoint();
+  if (!previousEndpoint || previousEndpoint === subscription.endpoint) return status;
+  const { renewed } = await api<{ renewed: boolean }>('renew-subscription', { subscription: subscription.toJSON(), previousEndpoint }, signal);
+  if (!renewed) return status;
+  await rememberEndpoint(subscription.endpoint).catch(() => undefined);
+  return deviceStatus(homeId, subscription.endpoint, signal);
+}
+
 /**
  * Notifications on this browser: which device the server registered it as for the resident in this
  * home, the first-entry prompt, the choice to keep using the panel without notifications, and
@@ -100,7 +129,7 @@ export function usePushDevice({ homeId, pushReady }: { homeId: number; pushReady
       try {
         const registration = await navigator.serviceWorker.register('/sw.js');
         const subscription = await registration.pushManager.getSubscription();
-        const status = subscription ? await api<{ active: boolean; deviceId: string | null }>('device-status', { home: homeId, endpoint: subscription.endpoint }, controller.signal) : { active: false, deviceId: null };
+        const status = subscription ? await registeredDevice(homeId, subscription, controller.signal) : NOT_REGISTERED;
         if (cancelled) return;
         setDeviceId(status.deviceId);
         setShowSetup(!skippedBefore && needsNotificationSetup(supported, browserPermission, Boolean(subscription), status.active));
@@ -131,6 +160,7 @@ export function usePushDevice({ homeId, pushReady }: { homeId: number; pushReady
     const existing = await registration.pushManager.getSubscription();
     const subscription = existing ?? await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: publicKey });
     const saved = await api<{ deviceId: string }>('subscribe', { home: homeId, name, subscription: subscription.toJSON() });
+    await rememberEndpoint(subscription.endpoint).catch(() => undefined);
     setDeviceId(saved.deviceId);
     setShowSetup(false);
     saveSkippedChoice(false);

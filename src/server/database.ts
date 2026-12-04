@@ -168,6 +168,10 @@ export const MIGRATIONS: Migration[] = [
     `CREATE TABLE IF NOT EXISTS device_removals (home_id INTEGER NOT NULL REFERENCES homes (id) ON DELETE CASCADE, device_id TEXT NOT NULL, name TEXT NOT NULL, name_key TEXT NOT NULL, resident_email TEXT, owner_name TEXT, status INTEGER NOT NULL, removed_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), PRIMARY KEY (home_id, device_id))`,
     `CREATE INDEX IF NOT EXISTS device_removals_removed_at_idx ON device_removals (removed_at)`,
   ],
+  [
+    // The panel counts each device's notices accepted after its last receipt. Additive.
+    `CREATE INDEX IF NOT EXISTS visit_deliveries_device_sent_at_idx ON visit_deliveries (device_id, sent_at)`,
+  ],
 ];
 async function runStep(database: Database, step: MigrationStep) {
   if (typeof step === 'string') await database.query(step);

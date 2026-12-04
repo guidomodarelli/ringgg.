@@ -14,7 +14,9 @@ export interface Visit { id: string; message: string; created_at: string; answer
  * A device as one home sees it: the name this home gave it, its owner as the home calls them, and the
  * delivery health of the browser subscription (shared by every home it rings for).
  */
-export interface Device { id: string; name: string; created_at: string; owner: string | null; last_success_at: string | null; last_failure_at: string | null; last_failure_status: number | null; last_received_at: string | null }
+export interface Device { id: string; name: string; created_at: string; owner: string | null; last_success_at: string | null; last_failure_at: string | null; last_failure_status: number | null; last_received_at: string | null;
+  /** Notices the provider accepted for this device after its last receipt (see `PUSH.unconfirmed`). */
+  unconfirmed_deliveries: number }
 /** What the provider answered for one device in one send: it took the push, it failed, or the subscription no longer exists. */
 export type DeviceDeliveryOutcome = 'accepted' | 'failed' | 'gone';
 /** Why a visitor's ring did not go through; the server's `code` for it (see `RING_REJECTION_CODES`). */

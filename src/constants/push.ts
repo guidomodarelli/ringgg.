@@ -31,7 +31,19 @@ export const PUSH = {
   endpointMaxLength: 2048,
   /** Base64url lengths of the subscription keys: an uncompressed P-256 public key and a 16-byte auth secret. */
   keyLengths: { p256dh: 87, auth: 22 },
+  /**
+   * The provider can accept a push (201) for a subscription the browser no longer uses and still never deliver
+   * it. A device counts the notices the provider accepted after its last receipt, older than `graceSeconds`
+   * so one still on its way is not counted, and the panel warns from `warningThreshold` of them on.
+   */
+  unconfirmed: { graceSeconds: 120, warningThreshold: 3 },
 };
+
+/**
+ * Where the service worker and the panel keep the endpoint this browser last registered, so either one can
+ * tell the server which device a replaced subscription belongs to.
+ */
+export const PUSH_ENDPOINT_MEMORY = { cacheName: 'ringgg-state-v1', key: '/__ringgg/push-endpoint' } as const;
 export const PUSH_HOSTS = ['fcm.googleapis.com', 'updates.push.services.mozilla.com', 'web.push.apple.com'];
 export const PUSH_KEY_PATTERN = /^[A-Za-z0-9_-]+$/;
 
