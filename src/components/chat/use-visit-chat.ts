@@ -34,7 +34,7 @@ interface VisitChatOptions {
 }
 
 function isOwn(message: ChatMessage, viewer: ChatViewer | null) {
-  return viewer !== null && message.author === viewer.role && (viewer.role === 'visitor' || message.name === viewer.name);
+  return viewer?.role === message.author && (viewer.role === 'visitor' || message.name === viewer.name);
 }
 
 /** Inserts or replaces a confirmed message, keeping the room's order. */
