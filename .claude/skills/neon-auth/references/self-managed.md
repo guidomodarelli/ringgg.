@@ -1,0 +1,1 @@
+../../../../.agents/skills/neon-auth/references/self-managed.md

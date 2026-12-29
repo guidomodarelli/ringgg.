@@ -1,0 +1,1 @@
+../../../../.agents/skills/neon-postgres/references/full-text-search.md
